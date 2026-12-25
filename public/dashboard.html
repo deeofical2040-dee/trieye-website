@@ -3734,9 +3734,8 @@
             <div class="section-title"><span>👥</span> Customer Database &amp; History</div>
             <div class="section-subtitle">Searchable customer profiles, visit records, vehicle history, LTV metrics &amp; instant bill retrieval</div>
           </div>
-          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
+          <div style="display:flex; gap:0.5rem;">
             <button class="btn btn-primary" onclick="openAddCustomerModal()">+ New Customer Profile</button>
-            <button type="button" class="btn" style="background:#ef4444; color:#fff; border-color:#dc2626; font-weight:600;" onclick="handleClearAllBillsAndCustomerData()">🗑️ Clear All Data</button>
           </div>
         </div>
 
@@ -3934,7 +3933,6 @@
 
           <!-- Monthly Calendar Filter Toolbar -->
           <div class="completed-calendar-toolbar">
-            <button type="button" class="btn" style="background:#ef4444; color:#fff; border-color:#dc2626; padding:0.4rem 0.75rem; font-size:0.78rem; font-weight:600;" onclick="handleClearAllBillsAndCustomerData()">🗑️ Clear All Bills</button>
             <div class="cal-nav-group">
               <button type="button" class="cal-nav-btn" onclick="navCompletedMonth(-1)" title="Previous Month" aria-label="Previous Month">◀</button>
               <div class="cal-month-pill" id="cal-month-pill-btn" onclick="toggleCompletedCalendar()" title="Click to view/hide interactive month calendar">
@@ -4100,12 +4098,6 @@
                 </select>
               </div>
               <button type="submit" class="btn btn-primary" style="align-self:flex-start; margin-top:0.5rem;">Update Security PIN</button>
-              <hr style="border:none; border-top:1px solid var(--line); margin:0.75rem 0;">
-              <div style="display:flex; flex-direction:column; gap:0.5rem; padding:0.75rem; border-radius:8px; background:rgba(239,68,68,0.08); border:1px solid rgba(239,68,68,0.28);">
-                <div style="font-size:0.78rem; font-weight:700; color:#ef4444; text-transform:uppercase; letter-spacing:0.04em;">Danger Zone — Data Reset</div>
-                <p style="font-size:0.76rem; color:var(--muted); margin:0; line-height:1.4;">Permanently delete all bills, invoices, payments, bookings, customers, vehicles &amp; packages. Services &amp; Pricing will be kept.</p>
-                <button type="button" id="btn-clear-all-data" class="btn btn-icon-sm delete" onclick="handleClearAllBillsAndCustomerData()" style="align-self:flex-start; background:#ef4444; color:#fff; border-color:#dc2626; font-weight:700; padding:0.45rem 0.85rem;">🗑️ Clear All Bills &amp; Customer Data</button>
-              </div>
             </form>
           </div>
         </div>
@@ -11782,50 +11774,6 @@
 
       localStorage.setItem(SETTINGS_KEY, JSON.stringify({ name, phone, wa, addr }));
       showToast('Studio profile settings saved!');
-    }
-
-    async function handleClearAllBillsAndCustomerData() {
-      const confirmation = prompt('⚠️ WARNING: This will permanently delete ALL bills, invoices, payments, bookings, customers, vehicles, and packages.\n\nServices & Pricing will NOT be deleted.\n\nType DELETE in all caps to confirm:');
-      if (confirmation !== 'DELETE') {
-        showToast('Data deletion cancelled.');
-        return;
-      }
-
-      const btn = document.getElementById('btn-clear-all-data');
-      const oldText = btn ? btn.innerText : '';
-      if (btn) {
-        btn.disabled = true;
-        btn.innerText = 'Clearing Data...';
-      }
-
-      try {
-        let res = { localCleared: true, supabaseCleared: false, supabaseError: null };
-        if (window.TrieyeDB && typeof window.TrieyeDB.clearAllBillsAndCustomerData === 'function') {
-          res = await window.TrieyeDB.clearAllBillsAndCustomerData();
-        } else {
-          ['trieye_bookings', 'trieye_invoices', 'trieye_customers', 'trieye_payments', 'trieye_packages', 'trieye_car_care_packages', 'trieye_bike_packages', 'trieye_redemptions', 'trieye_ack_bookings'].forEach(k => localStorage.removeItem(k));
-          localStorage.setItem('trieye_new_inv_seq', '0');
-          localStorage.setItem('trieye_data_cleared', 'true');
-        }
-
-        if (typeof allInvoices !== 'undefined') allInvoices = [];
-        if (typeof renderAll === 'function') renderAll();
-        if (typeof renderInvoicesList === 'function') renderInvoicesList([]);
-
-        if (res.supabaseCleared) {
-          showToast('✓ All bills, customers, bookings & packages cleared from browser and Supabase!');
-        } else {
-          showToast('✓ Local bills & customer data cleared. (Supabase cloud unreachable — clear cloud DB once online)');
-        }
-      } catch (err) {
-        console.error('Error clearing data:', err);
-        alert('Error clearing data: ' + (err && err.message ? err.message : err));
-      } finally {
-        if (btn) {
-          btn.disabled = false;
-          btn.innerText = oldText || '🗑️ Clear All Bills & Customer Data';
-        }
-      }
     }
 
     let realtimeChannel = null;
