@@ -6142,7 +6142,7 @@
       try {
         currentCarPkgs = JSON.parse(localStorage.getItem('trieye_car_care_packages') || '[]');
       } catch (e) { currentCarPkgs = []; }
-      if (!Array.isArray(currentCarPkgs) || currentCarPkgs.length === 0) {
+      if (localStorage.getItem('trieye_data_cleared') !== 'true' && (!Array.isArray(currentCarPkgs) || currentCarPkgs.length === 0)) {
         const initialCarPackages = [
           {
             id: 'pkg-888516',
@@ -6225,7 +6225,7 @@
       try {
         currentBikePkgs = JSON.parse(localStorage.getItem('trieye_bike_packages') || '[]');
       } catch (e) { currentBikePkgs = []; }
-      if (!Array.isArray(currentBikePkgs) || currentBikePkgs.length === 0) {
+      if (localStorage.getItem('trieye_data_cleared') !== 'true' && (!Array.isArray(currentBikePkgs) || currentBikePkgs.length === 0)) {
         const initialBikePackages = [
           {
             id: 'bpkg-000037',
@@ -6261,7 +6261,7 @@
       try {
         currentInvoices = JSON.parse(localStorage.getItem('trieye_invoices') || '[]');
       } catch (e) { currentInvoices = []; }
-      if (!Array.isArray(currentInvoices) || currentInvoices.length === 0) {
+      if (localStorage.getItem('trieye_data_cleared') !== 'true' && (!Array.isArray(currentInvoices) || currentInvoices.length === 0)) {
         const initialInvoices = [
           {
             id: 'inv-000037',
