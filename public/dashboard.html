@@ -3618,12 +3618,28 @@
                 <span id="inv-addon-subtotal" style="font-weight:600; font-family:'IBM Plex Mono';">₹0</span>
               </div>
               <div style="display:flex; justify-content:space-between; padding:5px 0; font-size:13px;">
-                <span style="color:#555;">Service Price</span>
+                <span style="color:#555;">Basic Price</span>
                 <span id="inv-subtotal" style="font-weight:600; font-family:'IBM Plex Mono';">₹0</span>
               </div>
-              <div style="display:flex; justify-content:space-between; padding:5px 0; font-size:13px;" id="inv-less-amount-row">
+              <div style="display:none; justify-content:space-between; padding:5px 0; font-size:13px;" id="inv-less-amount-row">
                 <span style="color:#555;">Less Amount</span>
                 <span id="inv-less-amount" style="font-weight:600; color:#0284c7; font-family:'IBM Plex Mono';">₹0</span>
+              </div>
+              <div id="inv-sgst-row" style="display:none; justify-content:space-between; padding:4px 0; font-size:12.5px; color:#475569;">
+                <span id="inv-sgst-label">SGST (9%)</span>
+                <span id="inv-sgst-amount" style="font-family:'IBM Plex Mono';">₹0</span>
+              </div>
+              <div id="inv-cgst-row" style="display:none; justify-content:space-between; padding:4px 0; font-size:12.5px; color:#475569;">
+                <span id="inv-cgst-label">CGST (9%)</span>
+                <span id="inv-cgst-amount" style="font-family:'IBM Plex Mono';">₹0</span>
+              </div>
+              <div id="inv-pre-round-row" style="display:flex; justify-content:space-between; padding:5px 0; border-top:1px dashed #cbd5e1; margin-top:2px; font-size:13px;">
+                <span style="color:#0f172a; font-weight:600;">Total</span>
+                <span id="inv-pre-round-total" style="font-weight:600; font-family:'IBM Plex Mono';">₹0</span>
+              </div>
+              <div id="inv-roundoff-row" style="display:flex; justify-content:space-between; padding:4px 0; font-size:12.5px; color:#475569;">
+                <span>Round Off</span>
+                <span id="inv-roundoff" style="font-family:'IBM Plex Mono';">₹0</span>
               </div>
               <div style="display:flex; justify-content:space-between; padding:6px 0; border-top:1px dashed #cbd5e1; margin-top:2px; font-size:13.5px;" id="inv-final-bill-row">
                 <span style="color:#111; font-weight:700;">Final Bill Amount</span>
@@ -7996,8 +8012,12 @@
       return null;
     }
 
-    // Bill & Invoice Modal with TRIEYE Branding & WhatsApp Generation
+    // Bill & Invoice Modal — delegates directly to authoritative openInvoiceModal so Preview, Print & PDF use identical saved data
     function openBillInvoiceModal(bookingOrId) {
+      return openInvoiceModal(bookingOrId);
+    }
+
+    function _legacyOpenBillInvoiceModalBackup(bookingOrId) {
       const originalBooking = resolveOriginalBooking(bookingOrId);
       if (!originalBooking) {
         showToast('Booking details not found');
@@ -12982,12 +13002,136 @@ function filterInvoices() {
 // 6. Invoice Modal / Print
 let currentPrintInvoice = null;
 
+async function resolveInvoiceForModal(invoiceIdOrBooking) {
+  if (!invoiceIdOrBooking) return null;
+
+  // 1. Direct invoice object
+  if (typeof invoiceIdOrBooking === 'object' && invoiceIdOrBooking.invoice_number && (invoiceIdOrBooking.customers || invoiceIdOrBooking.invoice_items)) {
+    return invoiceIdOrBooking;
+  }
+
+  const lookupId = (typeof invoiceIdOrBooking === 'object')
+    ? (invoiceIdOrBooking.invoice_id || invoiceIdOrBooking.id || invoiceIdOrBooking.invoice_number || invoiceIdOrBooking.invoice_ref)
+    : String(invoiceIdOrBooking).trim();
+
+  if (!lookupId) return null;
+
+  // 2. Try authoritative TrieyeDB.getInvoiceById (Supabase + localStorage by id or invoice_number)
+  if (window.TrieyeDB && typeof window.TrieyeDB.getInvoiceById === 'function') {
+    try {
+      const found = await window.TrieyeDB.getInvoiceById(lookupId);
+      if (found) return found;
+    } catch (e) {}
+  }
+
+  // 3. Check in-memory _invoicesCache and localStorage trieye_invoices by id, booking_id, or invoice_number
+  const localInvs = JSON.parse(localStorage.getItem('trieye_invoices') || '[]');
+  const allCached = [...(window._invoicesCache || []), ...localInvs];
+  const matchedInv = allCached.find(i =>
+    i && (
+      String(i.id) === String(lookupId) ||
+      String(i.booking_id) === String(lookupId) ||
+      String(i.invoice_number) === String(lookupId)
+    )
+  );
+  if (matchedInv) return matchedInv;
+
+  // 4. Resolve via booking record (and check its linked invoice_id / invoice_number)
+  const b = (typeof invoiceIdOrBooking === 'object' && invoiceIdOrBooking.name)
+    ? invoiceIdOrBooking
+    : (typeof resolveOriginalBooking === 'function' ? resolveOriginalBooking(lookupId) : null);
+
+  if (!b) return null;
+
+  const linkedInv = allCached.find(i =>
+    i && (
+      (b.invoice_id && String(i.id) === String(b.invoice_id)) ||
+      String(i.booking_id) === String(b.id) ||
+      (b.invoice_ref && String(i.invoice_number) === String(b.invoice_ref)) ||
+      (b.invoice_number && String(i.invoice_number) === String(b.invoice_number))
+    )
+  );
+  if (linkedInv) return linkedInv;
+
+  // 5. Synthesize invoice strictly from the real saved booking record (never placeholder defaults)
+  const items = [];
+  if (Array.isArray(b.services)) {
+    b.services.forEach(s => {
+      const q = Number(s.quantity || 1);
+      const u = Number(s.unit_price || 0);
+      items.push({
+        service_name: s.name || s.service_name || 'Detailing Service',
+        quantity: q,
+        unit_price: u,
+        total_price: Number(s.total_price !== undefined ? s.total_price : q * u),
+        item_type: 'SERVICE'
+      });
+    });
+  }
+  if (Array.isArray(b.products)) {
+    b.products.forEach(p => {
+      const q = Number(p.quantity || 1);
+      const u = Number(p.unit_price || 0);
+      items.push({
+        service_name: p.name || p.service_name || 'Add-on Product',
+        quantity: q,
+        unit_price: u,
+        total_price: Number(p.total_price !== undefined ? p.total_price : q * u),
+        item_type: 'PRODUCT',
+        is_product: true
+      });
+    });
+  }
+  if (items.length === 0 && (b.service || b.service_name)) {
+    const pVal = Number(b.subtotal || b.original_price || b.price || b.total_amount || 0);
+    items.push({
+      service_name: b.service || b.service_name,
+      quantity: 1,
+      unit_price: pVal,
+      total_price: pVal,
+      item_type: 'SERVICE'
+    });
+  }
+
+  return {
+    id: b.invoice_id || b.id,
+    booking_id: b.id,
+    invoice_number: b.invoice_number || b.invoice_ref || ((b.id && String(b.id).length > 8) ? `TRI-${String(b.id).substring(0, 8).toUpperCase()}` : String(b.id)),
+    created_at: b.created_at || b.created || b.booking_date || b.date || new Date().toISOString(),
+    subtotal: Number(b.subtotal !== undefined ? b.subtotal : (b.original_price !== undefined ? b.original_price : (b.price || b.total_amount || 0))),
+    discount: Number(b.discount || b.discount_amount || 0),
+    discount_reason: b.discount_reason || '',
+    apply_gst: b.apply_gst,
+    taxable_amount: b.taxable_amount,
+    gst_rate: b.gst_rate,
+    gst_mode: b.gst_mode,
+    tax_amount: b.tax_amount,
+    gst_amount: b.gst_amount,
+    sgst_amount: b.sgst_amount,
+    cgst_amount: b.cgst_amount,
+    pre_round_total: b.pre_round_total,
+    round_off: b.round_off,
+    grand_total: Number(b.grand_total !== undefined ? b.grand_total : (b.total_amount !== undefined ? b.total_amount : (b.price || 0))),
+    amount_collected: b.amount_collected,
+    balance_due: b.balance_due,
+    status: b.payStatus || b.payment_status || 'UNPAID',
+    payment_method: b.payMethod || b.payment_method || 'Cash',
+    customers: { name: b.name || b.customer_name || 'Name not available', phone: b.phone || b.customer_phone || '' },
+    vehicles: { reg_number: b.reg || b.reg_number || 'N/A', vehicle_type: b.vehicleType || b.vehicleModel || 'Car' },
+    invoice_items: items,
+    payments: [{ amount: Number(b.amount_collected || 0), method: b.payMethod || 'Cash', status: b.payStatus || 'UNPAID' }]
+  };
+}
+
 async function openInvoiceModal(invoiceId) {
   currentPrintInvoice = null;
-  const inv = (invoiceId && typeof invoiceId === 'object' && invoiceId.id) 
-    ? invoiceId 
-    : await window.TrieyeDB.getInvoiceById(invoiceId);
-  if (!inv) return;
+  const inv = await resolveInvoiceForModal(invoiceId);
+  if (!inv) {
+    if (typeof showToast === 'function') {
+      showToast('⚠️ Unable to load invoice details. Please refresh and try again.');
+    }
+    return false;
+  }
   currentPrintInvoice = inv;
   
   const rawCust = inv.customers;
@@ -13122,7 +13266,16 @@ async function openInvoiceModal(invoiceId) {
   }
 
   if (serviceItems.length === 0 && productItems.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="4" style="padding:15px; text-align:center; color:#999;">No line items found</td></tr>`;
+    const fallbackSvcName = inv.service || inv.service_name || 'Detailing Service';
+    const fallbackAmt = Number(metrics.originalBillAmount || inv.subtotal || inv.grand_total || 0);
+    tbody.innerHTML = `
+      <tr style="border-bottom:1px solid #eee;">
+        <td style="padding:10px;">${escapeHtml(fallbackSvcName)}</td>
+        <td style="padding:10px; text-align:center;">1</td>
+        <td style="padding:10px; text-align:right;">₹${fallbackAmt.toLocaleString('en-IN')}</td>
+        <td style="padding:10px; text-align:right; font-weight:600;">₹${fallbackAmt.toLocaleString('en-IN')}</td>
+      </tr>
+    `;
   }
 
   // Calculate separate subtotals for printable breakdown
@@ -13143,22 +13296,63 @@ async function openInvoiceModal(invoiceId) {
     }
   }
 
-  // Customer-facing Totals
-  document.getElementById('inv-subtotal').innerText = '₹' + metrics.originalBillAmount.toLocaleString();
+  // Customer-facing Totals (Exact order: Basic Price -> SGST -> CGST -> Total -> Round Off -> Final Bill Amount -> Amount Collected -> Balance Due)
+  const fmtDashINR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  const fmtDashSignedINR = (v) => {
+    const val = Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+    if (Math.abs(val) < 0.005) return '₹0';
+    return (val < 0 ? '-₹' : '+₹') + Math.abs(val).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+  };
+
+  const gstAmtDash = Number(metrics.gstAmount || 0);
+  const gstRateDash = Number(metrics.gstRate || 0);
+  const showGstDash = (metrics.applyGst !== false) && (gstAmtDash > 0 || gstRateDash > 0);
+  const basicValDash = showGstDash ? (metrics.basicPrice ?? metrics.taxableAmount ?? metrics.originalBillAmount) : metrics.originalBillAmount;
+
+  document.getElementById('inv-subtotal').innerText = fmtDashINR(basicValDash);
+
+  const lessRowEl = document.getElementById('inv-less-amount-row');
   const lessEl = document.getElementById('inv-less-amount');
+  if (lessRowEl) lessRowEl.style.display = metrics.lessAmount > 0 ? 'flex' : 'none';
   if (lessEl) {
-    lessEl.innerText = metrics.lessAmount > 0 ? '-₹' + metrics.lessAmount.toLocaleString() : '₹0';
+    lessEl.innerText = metrics.lessAmount > 0 ? '-₹' + metrics.lessAmount.toLocaleString('en-IN') : '₹0';
   }
+
+  const sgstRowDash = document.getElementById('inv-sgst-row');
+  const cgstRowDash = document.getElementById('inv-cgst-row');
+  if (sgstRowDash) sgstRowDash.style.display = showGstDash ? 'flex' : 'none';
+  if (cgstRowDash) cgstRowDash.style.display = showGstDash ? 'flex' : 'none';
+  if (showGstDash) {
+    const halfDash = gstRateDash / 2;
+    const sgstLblDash = document.getElementById('inv-sgst-label');
+    if (sgstLblDash) sgstLblDash.innerText = `SGST (${halfDash}%)`;
+    const sgstAmtDash = document.getElementById('inv-sgst-amount');
+    if (sgstAmtDash) sgstAmtDash.innerText = fmtDashINR(metrics.sgstAmount);
+    const cgstLblDash = document.getElementById('inv-cgst-label');
+    if (cgstLblDash) cgstLblDash.innerText = `CGST (${halfDash}%)`;
+    const cgstAmtDash = document.getElementById('inv-cgst-amount');
+    if (cgstAmtDash) cgstAmtDash.innerText = fmtDashINR(metrics.cgstAmount);
+  }
+
+  const preRoundElDash = document.getElementById('inv-pre-round-total');
+  if (preRoundElDash) {
+    preRoundElDash.innerText = fmtDashINR(metrics.preRoundTotal !== undefined ? metrics.preRoundTotal : metrics.finalBillAmount);
+  }
+  const roundOffElDash = document.getElementById('inv-roundoff');
+  if (roundOffElDash) {
+    roundOffElDash.innerText = fmtDashSignedINR(metrics.roundOff || 0);
+  }
+
   const finalBillEl = document.getElementById('inv-final-bill');
   if (finalBillEl) {
-    finalBillEl.innerText = '₹' + metrics.finalBillAmount.toLocaleString();
+    finalBillEl.innerText = fmtDashINR(metrics.finalBillAmount);
   }
   const amtCollEl = document.getElementById('inv-amt-collected');
-  if (amtCollEl) amtCollEl.innerText = '₹' + metrics.amountCollected.toLocaleString();
+  if (amtCollEl) amtCollEl.innerText = fmtDashINR(metrics.amountCollected);
 
   const balDueEl = document.getElementById('inv-balance-due');
   if (balDueEl) {
-    balDueEl.innerText = '₹' + metrics.balanceDue.toLocaleString();
+    balDueEl.innerText = fmtDashINR(metrics.balanceDue);
     balDueEl.style.color = metrics.balanceDue === 0 ? '#15803d' : '#ef4444';
   }
 
@@ -13195,6 +13389,7 @@ async function openInvoiceModal(invoiceId) {
 
   const scrollArea = document.getElementById('invoiceModalScrollArea');
   if (scrollArea) scrollArea.scrollTop = 0;
+  return true;
 }
 
 function handleInvoiceBackdropClick(event) {
@@ -13232,8 +13427,16 @@ async function downloadInvoice() {
     return;
   }
 
-  const inv = currentPrintInvoice || {};
-  const rawNum = inv.invoice_number || document.getElementById('inv-num')?.innerText?.trim() || 'TR-INVOICE';
+  const inv = currentPrintInvoice || null;
+  const domInvNum = document.getElementById('inv-num')?.innerText?.trim() || '';
+  if (!inv || !inv.invoice_number || domInvNum === 'TR-2026-000000') {
+    if (typeof showToast === 'function') {
+      showToast('⚠️ Invoice data is not loaded yet. Please reopen the invoice and try again.');
+    }
+    return;
+  }
+
+  const rawNum = inv.invoice_number || domInvNum;
   const cleanNum = rawNum.replace(/[^a-zA-Z0-9_-]/g, '');
   const filename = `TRIEYE-Invoice-${cleanNum}.pdf`;
 
@@ -13310,13 +13513,15 @@ async function downloadInvoice() {
 }
 
 async function downloadBookingInvoicePDF(bookingOrId) {
-  if (!bookingOrId) return;
+  if (!bookingOrId) {
+    if (typeof showToast === 'function') showToast('⚠️ Missing booking or invoice ID.');
+    return;
+  }
   const modal = document.getElementById('invoiceModal');
   const wasOpen = modal && (modal.style.display === 'flex' || modal.style.display === 'block');
-  if (typeof openBillInvoiceModal === 'function') {
-    openBillInvoiceModal(bookingOrId);
-  }
-  await new Promise(r => setTimeout(r, 120));
+  const loaded = await openInvoiceModal(bookingOrId);
+  if (!loaded) return;
+  await new Promise(r => setTimeout(r, 150));
   await downloadInvoice();
   if (!wasOpen && typeof closeInvoiceModal === 'function') {
     closeInvoiceModal();
