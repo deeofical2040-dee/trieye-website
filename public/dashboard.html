@@ -3734,8 +3734,9 @@
             <div class="section-title"><span>👥</span> Customer Database &amp; History</div>
             <div class="section-subtitle">Searchable customer profiles, visit records, vehicle history, LTV metrics &amp; instant bill retrieval</div>
           </div>
-          <div style="display:flex; gap:0.5rem;">
+          <div style="display:flex; gap:0.5rem; flex-wrap:wrap;">
             <button class="btn btn-primary" onclick="openAddCustomerModal()">+ New Customer Profile</button>
+            <button type="button" class="btn" style="background:#ef4444; color:#fff; border-color:#dc2626; font-weight:600;" onclick="handleClearAllBillsAndCustomerData()">🗑️ Clear All Data</button>
           </div>
         </div>
 
@@ -3933,6 +3934,7 @@
 
           <!-- Monthly Calendar Filter Toolbar -->
           <div class="completed-calendar-toolbar">
+            <button type="button" class="btn" style="background:#ef4444; color:#fff; border-color:#dc2626; padding:0.4rem 0.75rem; font-size:0.78rem; font-weight:600;" onclick="handleClearAllBillsAndCustomerData()">🗑️ Clear All Bills</button>
             <div class="cal-nav-group">
               <button type="button" class="cal-nav-btn" onclick="navCompletedMonth(-1)" title="Previous Month" aria-label="Previous Month">◀</button>
               <div class="cal-month-pill" id="cal-month-pill-btn" onclick="toggleCompletedCalendar()" title="Click to view/hide interactive month calendar">
@@ -6304,7 +6306,7 @@
       try {
         currentCusts = JSON.parse(localStorage.getItem(CUSTOMERS_KEY) || '{}');
       } catch (e) { currentCusts = {}; }
-      if (!currentCusts || Object.keys(currentCusts).length === 0) {
+      if (localStorage.getItem('trieye_data_cleared') !== 'true' && (!currentCusts || Object.keys(currentCusts).length === 0)) {
         const initialCusts = {
           '9840463567': { name: 'Ramesh Kumar', phone: '9840463567', vehicleType: 'Small Car', model: 'Small Car (TN 07 GG 8899)', reg: 'TN 07 GG 8899', visits: 1, spent: 2699, lastVisit: '2026-11-02', notes: 'Monthly Car Care Pack' },
           '7299808575': { name: 'Dee', phone: '7299808575', vehicleType: 'Small Car', model: 'Small Car (TN 07 GG 8899)', reg: 'TN 07 GG 8899', visits: 2, spent: 5398, lastVisit: '2026-11-02', notes: 'Monthly Car Care Pack' },
@@ -6325,7 +6327,7 @@
       try {
         currentBookings = JSON.parse(localStorage.getItem(BOOKINGS_KEY) || '[]');
       } catch (e) { currentBookings = []; }
-      if (!Array.isArray(currentBookings) || currentBookings.length === 0) {
+      if (localStorage.getItem('trieye_data_cleared') !== 'true' && (!Array.isArray(currentBookings) || currentBookings.length === 0)) {
         const todayStr = getKolkataDateStr(new Date());
         const initialBookings = [
           {
@@ -12036,8 +12038,9 @@
         if (window.TrieyeDB && typeof window.TrieyeDB.clearAllBillsAndCustomerData === 'function') {
           res = await window.TrieyeDB.clearAllBillsAndCustomerData();
         } else {
-          ['trieye_bookings', 'trieye_invoices', 'trieye_customers', 'trieye_payments', 'trieye_packages', 'trieye_redemptions'].forEach(k => localStorage.removeItem(k));
+          ['trieye_bookings', 'trieye_invoices', 'trieye_customers', 'trieye_payments', 'trieye_packages', 'trieye_car_care_packages', 'trieye_bike_packages', 'trieye_redemptions', 'trieye_ack_bookings'].forEach(k => localStorage.removeItem(k));
           localStorage.setItem('trieye_new_inv_seq', '0');
+          localStorage.setItem('trieye_data_cleared', 'true');
         }
 
         if (typeof allInvoices !== 'undefined') allInvoices = [];

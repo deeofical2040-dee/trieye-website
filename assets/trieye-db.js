@@ -446,12 +446,18 @@ const TrieyeDB = {
       'trieye_customers',
       'trieye_payments',
       'trieye_packages',
-      'trieye_redemptions'
+      'trieye_car_care_packages',
+      'trieye_bike_packages',
+      'trieye_redemptions',
+      'trieye_ack_bookings'
     ];
     localKeysToClear.forEach(k => {
       try { localStorage.removeItem(k); } catch (e) {}
     });
-    try { localStorage.setItem('trieye_new_inv_seq', '0'); } catch (e) {}
+    try {
+      localStorage.setItem('trieye_new_inv_seq', '0');
+      localStorage.setItem('trieye_data_cleared', 'true');
+    } catch (e) {}
 
     let supabaseCleared = false;
     let supabaseError = null;
@@ -470,7 +476,7 @@ const TrieyeDB = {
           'customers'
         ];
         for (const tbl of tables) {
-          const { error } = await sb.from(tbl).delete().neq('id', '00000000-0000-0000-0000-000000000000');
+          const { error } = await sb.from(tbl).delete().not('id', 'is', null);
           if (error) {
             // Ignore missing optional tables; record real connectivity/permission errors
             if (!/relation .* does not exist|could not find the table/i.test(error.message || '')) {
