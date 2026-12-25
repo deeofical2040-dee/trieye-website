@@ -298,7 +298,13 @@ const TrieyeDB = {
 
       if (error) {
         console.error('🚨 [Supabase Auth Failure]:', error.message, `(Code: ${error.status || error.code || 'N/A'})`);
-        return { success: false, error: error.message || 'Invalid email or password.' };
+        const isFetchErr = /failed to fetch|networkerror|load failed/i.test(error.message || '');
+        return {
+          success: false,
+          error: isFetchErr
+            ? 'Unable to reach Supabase Auth server. Please check your connection or use your Studio PIN (2040).'
+            : (error.message || 'Invalid email or password.')
+        };
       }
 
       if (!data || !data.user) {
@@ -320,7 +326,13 @@ const TrieyeDB = {
       return { success: true, user: data.user, session: data.session };
     } catch (err) {
       console.error('🚨 [Supabase Auth Exception]:', err);
-      return { success: false, error: err.message || 'An unexpected error occurred during sign-in.' };
+      const isFetchErr = /failed to fetch|networkerror|load failed/i.test((err && err.message) || '');
+      return {
+        success: false,
+        error: isFetchErr
+          ? 'Unable to reach Supabase Auth server. Please check your connection or use your Studio PIN (2040).'
+          : (err.message || 'An unexpected error occurred during sign-in.')
+      };
     }
   },
 
