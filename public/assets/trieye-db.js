@@ -438,6 +438,64 @@ const TrieyeDB = {
     localStorage.removeItem('trieye_payments');
   },
 
+  // Clear all bills, invoices, bookings, customers, vehicles, payments & packages (preserves Services & Pricing)
+  async clearAllBillsAndCustomerData() {
+    const localKeysToClear = [
+      'trieye_bookings',
+      'trieye_invoices',
+      'trieye_customers',
+      'trieye_payments',
+      'trieye_packages',
+      'trieye_redemptions'
+    ];
+    localKeysToClear.forEach(k => {
+      try { localStorage.removeItem(k); } catch (e) {}
+    });
+    try { localStorage.setItem('trieye_new_inv_seq', '0'); } catch (e) {}
+
+    let supabaseCleared = false;
+    let supabaseError = null;
+    const sb = typeof window.getTrieyeSupabase === 'function' ? window.getTrieyeSupabase() : null;
+    if (sb) {
+      try {
+        // Delete in safe foreign-key order while preserving services & studio settings
+        const tables = [
+          'package_redemptions',
+          'payments',
+          'invoice_items',
+          'invoices',
+          'packages',
+          'bookings',
+          'vehicles',
+          'customers'
+        ];
+        for (const tbl of tables) {
+          const { error } = await sb.from(tbl).delete().neq('id', '00000000-0000-0000-0000-000000000000');
+          if (error) {
+            // Ignore missing optional tables; record real connectivity/permission errors
+            if (!/relation .* does not exist|could not find the table/i.test(error.message || '')) {
+              supabaseError = error.message || String(error);
+            }
+          }
+        }
+        if (!supabaseError) {
+          supabaseCleared = true;
+        }
+      } catch (err) {
+        supabaseError = (err && err.message) ? err.message : 'Unable to reach Supabase server.';
+      }
+    } else {
+      supabaseError = 'Supabase client unavailable.';
+    }
+
+    return {
+      success: true,
+      localCleared: true,
+      supabaseCleared,
+      supabaseError
+    };
+  },
+
   // 1. BOOKINGS & JOBS
   async getBookings() {
     const sb = typeof window.getTrieyeSupabase === 'function' ? window.getTrieyeSupabase() : null;
