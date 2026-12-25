@@ -6616,6 +6616,7 @@
               ${!isWalkIn && (normStatus === 'CONFIRMED' || normStatus === 'PENDING') ? `<button class="action-btn arrive" onclick="markBookingArrived('${escapeHtml(b.id)}')" title="Mark Vehicle Arrived">🚗 Arrived</button>` : ''}
               ${normStatus !== 'CANCELLED' && normStatus !== 'COMPLETED' ? `<button class="action-btn" style="background:rgba(239,68,68,0.12); color:var(--red); border-color:var(--red);" onclick="changeJobStatus('${escapeHtml(b.id)}', 'CANCELLED')" title="Cancel Booking">🚫 Cancel</button>` : ''}
               <button class="action-btn" title="View & Print Bill Invoice" onclick="openBillInvoiceModal('${escapeHtml(b.id || b.invoice_number || '')}')">🧾 Bill</button>
+              <button class="action-btn" style="background:rgba(163,230,53,0.12); color:#65a30d; border-color:rgba(101,163,13,0.4); font-weight:600;" title="Download Invoice PDF" onclick="downloadBookingInvoicePDF('${escapeHtml(b.id || b.invoice_number || '')}')">⬇️ Download</button>
               <button class="action-btn wa" title="Share Booking Confirmation on WhatsApp" onclick="shareBookingWhatsApp('${escapeHtml(b.id || b.invoice_number || '')}')">💬 WhatsApp</button>
               ${b.phone ? `<a href="tel:${cleanPhone(b.phone)}" class="action-btn call" title="Call Customer">📞 Call</a>` : ''}
             </div>
@@ -13305,6 +13306,20 @@ async function downloadInvoice() {
       btn.disabled = false;
       btn.innerHTML = originalHtml;
     }
+  }
+}
+
+async function downloadBookingInvoicePDF(bookingOrId) {
+  if (!bookingOrId) return;
+  const modal = document.getElementById('invoiceModal');
+  const wasOpen = modal && (modal.style.display === 'flex' || modal.style.display === 'block');
+  if (typeof openBillInvoiceModal === 'function') {
+    openBillInvoiceModal(bookingOrId);
+  }
+  await new Promise(r => setTimeout(r, 120));
+  await downloadInvoice();
+  if (!wasOpen && typeof closeInvoiceModal === 'function') {
+    closeInvoiceModal();
   }
 }
 
