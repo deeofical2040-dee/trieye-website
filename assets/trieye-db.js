@@ -150,9 +150,13 @@ const TrieyeDB = {
       finalBillAmount = Math.max(0, originalBillAmount - authorizedAdjustment);
     }
 
-    // 3. GST / Tax Calculation (Supports Exclusive & Inclusive GST; 0 for legacy tax-free bills)
+    // 3. GST / Tax & Round Off Calculation (Preserves historical invoices without round_off/tax_amount)
     const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
-    const gstRate = Number(
+    const explicitApplyGst = invOrBooking.apply_gst !== undefined
+      ? Boolean(invOrBooking.apply_gst)
+      : (invOrBooking.totals && invOrBooking.totals.apply_gst !== undefined ? Boolean(invOrBooking.totals.apply_gst) : undefined);
+
+    let gstRate = Number(
       invOrBooking.gst_rate !== undefined && invOrBooking.gst_rate !== null
         ? invOrBooking.gst_rate
         : (invOrBooking.totals && invOrBooking.totals.gst_rate !== undefined ? invOrBooking.totals.gst_rate : 0)
@@ -169,26 +173,45 @@ const TrieyeDB = {
     );
     if (isNaN(gstAmount) || gstAmount < 0) gstAmount = 0;
 
-    let taxableAmount = finalBillAmount;
+    if (explicitApplyGst === false) {
+      gstRate = 0;
+      gstAmount = 0;
+    }
+
+    let taxableAmount = round2(finalBillAmount);
+    let preRoundTotal = taxableAmount;
+
     if (gstAmount > 0) {
       if (gstMode === 'INCLUSIVE') {
-        taxableAmount = round2(Math.max(0, finalBillAmount - gstAmount));
+        preRoundTotal = round2(finalBillAmount);
+        taxableAmount = round2(Math.max(0, preRoundTotal - gstAmount));
       } else {
         taxableAmount = round2(finalBillAmount);
-        finalBillAmount = round2(taxableAmount + gstAmount);
+        preRoundTotal = round2(taxableAmount + gstAmount);
       }
-    } else if (gstRate > 0 && finalBillAmount > 0) {
+    } else if (gstRate > 0 && finalBillAmount > 0 && explicitApplyGst !== false) {
       if (gstMode === 'INCLUSIVE') {
-        taxableAmount = round2(finalBillAmount / (1 + gstRate / 100));
-        gstAmount = round2(finalBillAmount - taxableAmount);
+        preRoundTotal = round2(finalBillAmount);
+        taxableAmount = round2(preRoundTotal / (1 + gstRate / 100));
+        gstAmount = round2(preRoundTotal - taxableAmount);
       } else {
         taxableAmount = round2(finalBillAmount);
         gstAmount = round2((taxableAmount * gstRate) / 100);
-        finalBillAmount = round2(taxableAmount + gstAmount);
+        preRoundTotal = round2(taxableAmount + gstAmount);
       }
     }
-    const cgstAmount = round2(gstAmount / 2);
-    const sgstAmount = round2(gstAmount - cgstAmount);
+
+    const sgstAmount = round2(invOrBooking.sgst_amount !== undefined ? invOrBooking.sgst_amount : (gstAmount / 2));
+    const cgstAmount = round2(invOrBooking.cgst_amount !== undefined ? invOrBooking.cgst_amount : (gstAmount - sgstAmount));
+
+    const hasExplicitRoundOff = (invOrBooking.round_off !== undefined && invOrBooking.round_off !== null) ||
+                                (invOrBooking.totals && invOrBooking.totals.round_off !== undefined && invOrBooking.totals.round_off !== null);
+    const roundOff = hasExplicitRoundOff
+      ? round2(invOrBooking.round_off !== undefined && invOrBooking.round_off !== null ? invOrBooking.round_off : invOrBooking.totals.round_off)
+      : 0;
+
+    finalBillAmount = hasExplicitRoundOff ? round2(preRoundTotal + roundOff) : preRoundTotal;
+    const applyGst = explicitApplyGst !== undefined ? explicitApplyGst : (gstAmount > 0 || gstRate > 0);
 
     // 4. Authoritative Amount Collected (sum all valid payment transactions without double counting)
     let pays = (invOrBooking.bookings && invOrBooking.bookings.payments) ? invOrBooking.bookings.payments : (invOrBooking.payments || []);
@@ -279,6 +302,10 @@ const TrieyeDB = {
       discountReason: recordedDiscountReason,
       taxableAmount,
       taxable_amount: taxableAmount,
+      basicPrice: taxableAmount,
+      basic_price: taxableAmount,
+      applyGst,
+      apply_gst: applyGst,
       gstRate,
       gst_rate: gstRate,
       gstMode,
@@ -291,6 +318,10 @@ const TrieyeDB = {
       cgst_amount: cgstAmount,
       sgstAmount,
       sgst_amount: sgstAmount,
+      preRoundTotal,
+      pre_round_total: preRoundTotal,
+      roundOff,
+      round_off: roundOff,
       finalBillAmount,
       amountCollected,
       balanceDue,
@@ -2407,11 +2438,14 @@ const TrieyeDB = {
       const balanceDueVal = Math.max(0, finalGrandTotal - payAmountVal);
       const discountReasonVal = (payload.totals && (payload.totals.discount_reason || payload.totals.discountReason)) || '';
       const taxAmountVal = Number((payload.totals && (payload.totals.tax_amount ?? payload.totals.gst_amount ?? payload.totals.gstAmount)) || 0);
-      const gstRateVal = Number((payload.totals && (payload.totals.gst_rate ?? payload.totals.gstRate)) || 0);
+      const applyGstVal = payload.totals && payload.totals.apply_gst !== undefined ? Boolean(payload.totals.apply_gst) : (taxAmountVal > 0);
+      const gstRateVal = applyGstVal ? Number((payload.totals && (payload.totals.gst_rate ?? payload.totals.gstRate)) || 0) : 0;
       const gstModeVal = String((payload.totals && (payload.totals.gst_mode ?? payload.totals.gstMode)) || 'EXCLUSIVE').toUpperCase();
-      const cgstAmountVal = Number((payload.totals && (payload.totals.cgst_amount ?? payload.totals.cgstAmount)) || Math.round(((taxAmountVal / 2) + Number.EPSILON) * 100) / 100);
-      const sgstAmountVal = Number((payload.totals && (payload.totals.sgst_amount ?? payload.totals.sgstAmount)) || Math.round(((taxAmountVal - cgstAmountVal) + Number.EPSILON) * 100) / 100);
+      const sgstAmountVal = applyGstVal ? Number((payload.totals && (payload.totals.sgst_amount ?? payload.totals.sgstAmount)) || Math.round(((taxAmountVal / 2) + Number.EPSILON) * 100) / 100) : 0;
+      const cgstAmountVal = applyGstVal ? Number((payload.totals && (payload.totals.cgst_amount ?? payload.totals.cgstAmount)) || Math.round(((taxAmountVal - sgstAmountVal) + Number.EPSILON) * 100) / 100) : 0;
       const taxableAmountVal = Number((payload.totals && (payload.totals.taxable_amount ?? payload.totals.taxableAmount)) || Math.max(0, Number(payload.totals.subtotal || 0) - Number(payload.totals.discount || 0)));
+      const preRoundTotalVal = Number((payload.totals && (payload.totals.pre_round_total ?? payload.totals.preRoundTotal)) || (applyGstVal && gstModeVal !== 'INCLUSIVE' ? taxableAmountVal + taxAmountVal : taxableAmountVal));
+      const roundOffVal = Number((payload.totals && (payload.totals.round_off ?? payload.totals.roundOff)) || 0);
 
       // Concurrency retry loop if Supabase is connected and booking was created
       if (sb && bookingId) {
@@ -2589,13 +2623,16 @@ const TrieyeDB = {
         discount: Number(payload.totals.discount || 0),
         discount_reason: discountReasonVal,
         discountReason: discountReasonVal,
+        apply_gst: applyGstVal,
         taxable_amount: taxableAmountVal,
         gst_rate: gstRateVal,
         gst_mode: gstModeVal,
         tax_amount: taxAmountVal,
         gst_amount: taxAmountVal,
-        cgst_amount: cgstAmountVal,
         sgst_amount: sgstAmountVal,
+        cgst_amount: cgstAmountVal,
+        pre_round_total: preRoundTotalVal,
+        round_off: roundOffVal,
         total_amount: finalGrandTotal,
         grand_total: finalGrandTotal,
         price: finalGrandTotal,
@@ -2649,13 +2686,16 @@ const TrieyeDB = {
         discount: Number(payload.totals.discount || 0),
         discount_reason: discountReasonVal,
         discountReason: discountReasonVal,
+        apply_gst: applyGstVal,
         taxable_amount: taxableAmountVal,
         gst_rate: gstRateVal,
         gst_mode: gstModeVal,
         tax_amount: taxAmountVal,
         gst_amount: taxAmountVal,
-        cgst_amount: cgstAmountVal,
         sgst_amount: sgstAmountVal,
+        cgst_amount: cgstAmountVal,
+        pre_round_total: preRoundTotalVal,
+        round_off: roundOffVal,
         grand_total: finalGrandTotal,
         amount_collected: payAmountVal,
         amount_paid: payAmountVal,

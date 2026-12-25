@@ -627,20 +627,32 @@
 
         <div class="totals-box">
           <div class="total-row">
-            <span>Service Price</span>
+            <span>Basic Price</span>
             <span class="mono" id="subtotal-amount" style="font-weight:600; color:var(--text);">₹0</span>
           </div>
           <div class="total-row" id="row-less-amount" style="color:var(--text-muted);">
             <span>Less Amount</span>
             <span class="mono" id="less-amount" style="font-weight:600; color:#38bdf8;">₹0</span>
           </div>
-          <div class="total-row" id="row-final-bill" style="border-top:1px dashed var(--line-subtle); padding-top:4px;">
-            <span style="font-weight:600;">Final Bill Amount</span>
-            <span class="mono" id="final-bill-amount" style="font-weight:700; color:var(--text);">₹0</span>
+          <div class="total-row" id="row-sgst" style="display:none;">
+            <span id="sgst-tax-label">SGST (9%)</span>
+            <span class="mono" id="sgst-tax-amount">₹0</span>
           </div>
-          <div class="total-row" id="row-gst-taxes">
-            <span id="gst-tax-label">GST / Taxes</span>
-            <span class="mono" id="gst-tax-amount">Inclusive</span>
+          <div class="total-row" id="row-cgst" style="display:none;">
+            <span id="cgst-tax-label">CGST (9%)</span>
+            <span class="mono" id="cgst-tax-amount">₹0</span>
+          </div>
+          <div class="total-row" id="row-pre-round" style="border-top:1px dashed var(--line-subtle); padding-top:4px;">
+            <span style="font-weight:600;">Total</span>
+            <span class="mono" id="pre-round-total" style="font-weight:600; color:var(--text);">₹0</span>
+          </div>
+          <div class="total-row" id="row-roundoff">
+            <span>Round Off</span>
+            <span class="mono" id="roundoff-amount">₹0</span>
+          </div>
+          <div class="total-row" id="row-final-bill" style="border-top:1px dashed var(--line-subtle); padding-top:4px;">
+            <span style="font-weight:700;">Final Bill Amount</span>
+            <span class="mono" id="final-bill-amount" style="font-weight:700; color:var(--text);">₹0</span>
           </div>
           <div class="total-row" id="row-amount-collected">
             <span>Amount Collected</span>
@@ -814,37 +826,57 @@
         }
 
         // Customer-facing Bill Presentation
-        // 1. Service Price
-        document.getElementById('subtotal-amount').innerText = '₹' + metrics.originalBillAmount.toLocaleString('en-IN');
+        const fmtWebINR = (v) => '₹' + Number(v || 0).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        const fmtWebSignedINR = (v) => {
+          const val = Math.round((Number(v || 0) + Number.EPSILON) * 100) / 100;
+          if (Math.abs(val) < 0.005) return '₹0';
+          return (val < 0 ? '-₹' : '+₹') + Math.abs(val).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        };
+
+        const gstAmtWeb = Number(metrics.gstAmount || 0);
+        const gstRateWeb = Number(metrics.gstRate || 0);
+        const showWebGst = (metrics.applyGst !== false) && (gstAmtWeb > 0 || gstRateWeb > 0);
+        const basicValWeb = showWebGst ? (metrics.basicPrice ?? metrics.taxableAmount ?? metrics.originalBillAmount) : metrics.originalBillAmount;
+
+        // 1. Basic Price
+        document.getElementById('subtotal-amount').innerText = fmtWebINR(basicValWeb);
         
         // 2. Less Amount (Authorized Adjustment)
         const rowLessAmount = document.getElementById('row-less-amount');
         const lessAmountEl = document.getElementById('less-amount');
         if (rowLessAmount && lessAmountEl) {
-          rowLessAmount.style.display = 'flex';
+          rowLessAmount.style.display = metrics.lessAmount > 0 ? 'flex' : 'none';
           lessAmountEl.innerText = metrics.lessAmount > 0 ? '-₹' + metrics.lessAmount.toLocaleString('en-IN') : '₹0';
           lessAmountEl.style.color = metrics.lessAmount > 0 ? '#38bdf8' : 'var(--text)';
+        }
+
+        // 2b. SGST / CGST
+        const rowSgst = document.getElementById('row-sgst');
+        const rowCgst = document.getElementById('row-cgst');
+        if (rowSgst) rowSgst.style.display = showWebGst ? 'flex' : 'none';
+        if (rowCgst) rowCgst.style.display = showWebGst ? 'flex' : 'none';
+        if (showWebGst) {
+          const halfWeb = gstRateWeb / 2;
+          document.getElementById('sgst-tax-label').innerText = `SGST (${halfWeb}%)`;
+          document.getElementById('sgst-tax-amount').innerText = fmtWebINR(metrics.sgstAmount);
+          document.getElementById('cgst-tax-label').innerText = `CGST (${halfWeb}%)`;
+          document.getElementById('cgst-tax-amount').innerText = fmtWebINR(metrics.cgstAmount);
+        }
+
+        // 2c. Total & Round Off
+        const preRoundEl = document.getElementById('pre-round-total');
+        if (preRoundEl) {
+          preRoundEl.innerText = fmtWebINR(metrics.preRoundTotal !== undefined ? metrics.preRoundTotal : metrics.finalBillAmount);
+        }
+        const roundOffEl = document.getElementById('roundoff-amount');
+        if (roundOffEl) {
+          roundOffEl.innerText = fmtWebSignedINR(metrics.roundOff || 0);
         }
 
         // 3. Final Bill Amount
         const finalBillEl = document.getElementById('final-bill-amount');
         if (finalBillEl) {
-          finalBillEl.innerText = '₹' + metrics.finalBillAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 });
-        }
-
-        // 3b. GST / Taxes display
-        const gstLblEl = document.getElementById('gst-tax-label');
-        const gstAmtEl = document.getElementById('gst-tax-amount');
-        if (gstLblEl && gstAmtEl) {
-          if (metrics.gstAmount && Number(metrics.gstAmount) > 0) {
-            const rateTxt = metrics.gstRate ? ` (${metrics.gstRate}% · CGST+SGST)` : '';
-            gstLblEl.innerText = `GST${rateTxt}`;
-            const formattedGst = '₹' + Number(metrics.gstAmount).toLocaleString('en-IN', { maximumFractionDigits: 2 });
-            gstAmtEl.innerText = metrics.gstMode === 'INCLUSIVE' ? `${formattedGst} (Incl.)` : formattedGst;
-          } else {
-            gstLblEl.innerText = 'GST / Taxes';
-            gstAmtEl.innerText = 'Inclusive';
-          }
+          finalBillEl.innerText = fmtWebINR(metrics.finalBillAmount);
         }
 
         // 4. Amount Collected
