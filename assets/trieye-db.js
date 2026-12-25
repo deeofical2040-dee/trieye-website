@@ -150,6 +150,46 @@ const TrieyeDB = {
       finalBillAmount = Math.max(0, originalBillAmount - authorizedAdjustment);
     }
 
+    // 3. GST / Tax Calculation (Supports Exclusive & Inclusive GST; 0 for legacy tax-free bills)
+    const round2 = (n) => Math.round((Number(n || 0) + Number.EPSILON) * 100) / 100;
+    const gstRate = Number(
+      invOrBooking.gst_rate !== undefined && invOrBooking.gst_rate !== null
+        ? invOrBooking.gst_rate
+        : (invOrBooking.totals && invOrBooking.totals.gst_rate !== undefined ? invOrBooking.totals.gst_rate : 0)
+    );
+    const gstMode = String(
+      invOrBooking.gst_mode || (invOrBooking.totals && invOrBooking.totals.gst_mode) || 'EXCLUSIVE'
+    ).toUpperCase();
+    let gstAmount = Number(
+      invOrBooking.tax_amount !== undefined && invOrBooking.tax_amount !== null
+        ? invOrBooking.tax_amount
+        : (invOrBooking.gst_amount !== undefined && invOrBooking.gst_amount !== null
+            ? invOrBooking.gst_amount
+            : (invOrBooking.totals && invOrBooking.totals.gst_amount !== undefined ? invOrBooking.totals.gst_amount : 0))
+    );
+    if (isNaN(gstAmount) || gstAmount < 0) gstAmount = 0;
+
+    let taxableAmount = finalBillAmount;
+    if (gstAmount > 0) {
+      if (gstMode === 'INCLUSIVE') {
+        taxableAmount = round2(Math.max(0, finalBillAmount - gstAmount));
+      } else {
+        taxableAmount = round2(finalBillAmount);
+        finalBillAmount = round2(taxableAmount + gstAmount);
+      }
+    } else if (gstRate > 0 && finalBillAmount > 0) {
+      if (gstMode === 'INCLUSIVE') {
+        taxableAmount = round2(finalBillAmount / (1 + gstRate / 100));
+        gstAmount = round2(finalBillAmount - taxableAmount);
+      } else {
+        taxableAmount = round2(finalBillAmount);
+        gstAmount = round2((taxableAmount * gstRate) / 100);
+        finalBillAmount = round2(taxableAmount + gstAmount);
+      }
+    }
+    const cgstAmount = round2(gstAmount / 2);
+    const sgstAmount = round2(gstAmount - cgstAmount);
+
     // 4. Authoritative Amount Collected (sum all valid payment transactions without double counting)
     let pays = (invOrBooking.bookings && invOrBooking.bookings.payments) ? invOrBooking.bookings.payments : (invOrBooking.payments || []);
     if (pays && !Array.isArray(pays) && typeof pays === 'object') {
@@ -237,6 +277,20 @@ const TrieyeDB = {
       lessAmount: authorizedAdjustment,
       discountAmount: authorizedAdjustment,
       discountReason: recordedDiscountReason,
+      taxableAmount,
+      taxable_amount: taxableAmount,
+      gstRate,
+      gst_rate: gstRate,
+      gstMode,
+      gst_mode: gstMode,
+      gstAmount,
+      gst_amount: gstAmount,
+      taxAmount: gstAmount,
+      tax_amount: gstAmount,
+      cgstAmount,
+      cgst_amount: cgstAmount,
+      sgstAmount,
+      sgst_amount: sgstAmount,
       finalBillAmount,
       amountCollected,
       balanceDue,
@@ -2352,6 +2406,12 @@ const TrieyeDB = {
       }
       const balanceDueVal = Math.max(0, finalGrandTotal - payAmountVal);
       const discountReasonVal = (payload.totals && (payload.totals.discount_reason || payload.totals.discountReason)) || '';
+      const taxAmountVal = Number((payload.totals && (payload.totals.tax_amount ?? payload.totals.gst_amount ?? payload.totals.gstAmount)) || 0);
+      const gstRateVal = Number((payload.totals && (payload.totals.gst_rate ?? payload.totals.gstRate)) || 0);
+      const gstModeVal = String((payload.totals && (payload.totals.gst_mode ?? payload.totals.gstMode)) || 'EXCLUSIVE').toUpperCase();
+      const cgstAmountVal = Number((payload.totals && (payload.totals.cgst_amount ?? payload.totals.cgstAmount)) || Math.round(((taxAmountVal / 2) + Number.EPSILON) * 100) / 100);
+      const sgstAmountVal = Number((payload.totals && (payload.totals.sgst_amount ?? payload.totals.sgstAmount)) || Math.round(((taxAmountVal - cgstAmountVal) + Number.EPSILON) * 100) / 100);
+      const taxableAmountVal = Number((payload.totals && (payload.totals.taxable_amount ?? payload.totals.taxableAmount)) || Math.max(0, Number(payload.totals.subtotal || 0) - Number(payload.totals.discount || 0)));
 
       // Concurrency retry loop if Supabase is connected and booking was created
       if (sb && bookingId) {
@@ -2365,6 +2425,7 @@ const TrieyeDB = {
             booking_id: bookingId,
             subtotal: Number(payload.totals.subtotal || 0),
             discount: Number(payload.totals.discount || 0),
+            tax_amount: taxAmountVal,
             grand_total: finalGrandTotal,
             status: payStatusVal
           };
@@ -2378,9 +2439,9 @@ const TrieyeDB = {
             .select('id, invoice_number, created_at')
             .single();
 
-          if (error && error.message && error.message.includes('discount_reason')) {
-            console.warn('⚠️ discount_reason column not yet present in Supabase, inserting without it...');
-            delete invoiceInsertObj.discount_reason;
+          if (error && error.message && (error.message.includes('discount_reason') || error.message.includes('tax_amount'))) {
+            if (error.message.includes('discount_reason')) delete invoiceInsertObj.discount_reason;
+            if (error.message.includes('tax_amount')) delete invoiceInsertObj.tax_amount;
             const retryRes = await sb
               .from('invoices')
               .insert(invoiceInsertObj)
@@ -2528,6 +2589,13 @@ const TrieyeDB = {
         discount: Number(payload.totals.discount || 0),
         discount_reason: discountReasonVal,
         discountReason: discountReasonVal,
+        taxable_amount: taxableAmountVal,
+        gst_rate: gstRateVal,
+        gst_mode: gstModeVal,
+        tax_amount: taxAmountVal,
+        gst_amount: taxAmountVal,
+        cgst_amount: cgstAmountVal,
+        sgst_amount: sgstAmountVal,
         total_amount: finalGrandTotal,
         grand_total: finalGrandTotal,
         price: finalGrandTotal,
@@ -2581,6 +2649,13 @@ const TrieyeDB = {
         discount: Number(payload.totals.discount || 0),
         discount_reason: discountReasonVal,
         discountReason: discountReasonVal,
+        taxable_amount: taxableAmountVal,
+        gst_rate: gstRateVal,
+        gst_mode: gstModeVal,
+        tax_amount: taxAmountVal,
+        gst_amount: taxAmountVal,
+        cgst_amount: cgstAmountVal,
+        sgst_amount: sgstAmountVal,
         grand_total: finalGrandTotal,
         amount_collected: payAmountVal,
         amount_paid: payAmountVal,

@@ -638,9 +638,9 @@
             <span style="font-weight:600;">Final Bill Amount</span>
             <span class="mono" id="final-bill-amount" style="font-weight:700; color:var(--text);">₹0</span>
           </div>
-          <div class="total-row">
-            <span>GST / Taxes</span>
-            <span class="mono">Inclusive</span>
+          <div class="total-row" id="row-gst-taxes">
+            <span id="gst-tax-label">GST / Taxes</span>
+            <span class="mono" id="gst-tax-amount">Inclusive</span>
           </div>
           <div class="total-row" id="row-amount-collected">
             <span>Amount Collected</span>
@@ -829,7 +829,22 @@
         // 3. Final Bill Amount
         const finalBillEl = document.getElementById('final-bill-amount');
         if (finalBillEl) {
-          finalBillEl.innerText = '₹' + metrics.finalBillAmount.toLocaleString('en-IN');
+          finalBillEl.innerText = '₹' + metrics.finalBillAmount.toLocaleString('en-IN', { maximumFractionDigits: 2 });
+        }
+
+        // 3b. GST / Taxes display
+        const gstLblEl = document.getElementById('gst-tax-label');
+        const gstAmtEl = document.getElementById('gst-tax-amount');
+        if (gstLblEl && gstAmtEl) {
+          if (metrics.gstAmount && Number(metrics.gstAmount) > 0) {
+            const rateTxt = metrics.gstRate ? ` (${metrics.gstRate}% · CGST+SGST)` : '';
+            gstLblEl.innerText = `GST${rateTxt}`;
+            const formattedGst = '₹' + Number(metrics.gstAmount).toLocaleString('en-IN', { maximumFractionDigits: 2 });
+            gstAmtEl.innerText = metrics.gstMode === 'INCLUSIVE' ? `${formattedGst} (Incl.)` : formattedGst;
+          } else {
+            gstLblEl.innerText = 'GST / Taxes';
+            gstAmtEl.innerText = 'Inclusive';
+          }
         }
 
         // 4. Amount Collected
